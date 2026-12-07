@@ -3,8 +3,9 @@
 // For the full copyright and license information, please view the LICENSE
 // file that was distributed with this source code.
 
-// spell-checker:ignore nconfined
+// spell-checker:ignore nconfined rdev strtoumax
 
+use rstest::rstest;
 use std::os::unix::fs::PermissionsExt;
 
 #[cfg(all(feature = "selinux", any(target_os = "linux", target_os = "android")))]
@@ -405,4 +406,68 @@ mod diagnostics {
         assert!(stderr.starts_with("mknod: "), "{stderr}");
         assert!(!stderr.contains(":1:"), "{stderr}");
     }
+}
+
+/// A `0x`/`0X` prefix means hexadecimal and a leading `0` means octal, as the
+/// help text documents and as GNU's `strtoumax` base-0 parsing does.
+///
+/// The value has to reach the `mknod` call instead of being turned away by the
+/// argument parser. Creating the device needs root, so this asserts only that
+/// the value itself was accepted, which is what regressed.
+#[rstest]
+#[case::hex_lowercase("0x100", "1")]
+#[case::hex_uppercase("0X1F", "1")]
+#[case::hex_minor("1", "0xff")]
+#[case::octal("010", "1")]
+#[case::octal_minor("1", "010")]
+fn test_mknod_major_minor_accepts_hex_and_octal(#[case] major: &str, #[case] minor: &str) {
+    new_ucmd!()
+        .args(&["test_dev", "c", major, minor])
+        .run()
+        .stderr_does_not_contain("invalid value");
+}
+
+/// Values that are not valid in the base their prefix selects stay rejected:
+/// a bare `0x`, and `09` which has no valid octal digit. `--` is needed so
+/// that a negative value is read as an operand rather than an option, which
+/// is how GNU reads it too.
+#[rstest]
+#[case("0x")]
+#[case("09")]
+#[case("abc")]
+#[case("-1")]
+fn test_mknod_major_minor_rejects_invalid(#[case] value: &str) {
+    new_ucmd!()
+        .args(&["--", "test_dev", "c", value, "1"])
+        .fails()
+        .no_stdout()
+        .stderr_contains(format!("invalid value '{value}'"));
+}
+
+/// The parsed numbers must be the ones the device ends up with, so a wrong
+/// radix cannot pass unnoticed.
+#[rstest]
+#[case::hex("0x12", "0x3", 0x12, 0x3)]
+#[case::octal("010", "011", 0o10, 0o11)]
+#[case::decimal("10", "11", 10, 11)]
+#[case::single_zero_is_decimal("0", "0", 0, 0)]
+fn test_mknod_major_minor_device_numbers(
+    #[case] major_arg: &str,
+    #[case] minor_arg: &str,
+    #[case] expected_major: u32,
+    #[case] expected_minor: u32,
+) {
+    use std::os::unix::fs::MetadataExt;
+    use uucore::fs::{major, minor};
+
+    let ts = TestScenario::new(util_name!());
+    let Ok(result) = run_ucmd_as_root(&ts, &["test_dev", "c", major_arg, minor_arg]) else {
+        print!("Test skipped; creating a character device requires root user");
+        return;
+    };
+    result.success().no_stdout();
+
+    let rdev = ts.fixtures.metadata("test_dev").rdev();
+    assert_eq!(u32::try_from(major(rdev as _)).unwrap(), expected_major);
+    assert_eq!(u32::try_from(minor(rdev as _)).unwrap(), expected_minor);
 }

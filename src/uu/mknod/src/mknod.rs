@@ -3,7 +3,7 @@
 // For the full copyright and license information, please view the LICENSE
 // file that was distributed with this source code.
 
-// spell-checker:ignore (ToDO) parsemode makedev sysmacros perror IFBLK IFCHR IFIFO sflag
+// spell-checker:ignore (ToDO) parsemode makedev sysmacros perror IFBLK IFCHR IFIFO sflag strtoumax
 
 use clap::{Arg, ArgAction, Command, value_parser};
 use nix::libc::{S_IRGRP, S_IROTH, S_IRUSR, S_IWGRP, S_IWOTH, S_IWUSR, mode_t};
@@ -15,6 +15,7 @@ use uucore::display::Quotable;
 use uucore::error::{ExitCode, UResult, USimpleError, UUsageError, set_exit_code};
 use uucore::format_usage;
 use uucore::fs::makedev;
+use uucore::parser::num_parser::ExtendedParser;
 use uucore::{show_warning, translate};
 
 #[allow(clippy::unnecessary_cast)]
@@ -266,13 +267,13 @@ pub fn uu_app() -> Command {
             Arg::new(options::MAJOR)
                 .value_name(options::MAJOR)
                 .help(translate!("mknod-help-major"))
-                .value_parser(value_parser!(u32)),
+                .value_parser(parse_device_number),
         )
         .arg(
             Arg::new(options::MINOR)
                 .value_name(options::MINOR)
                 .help(translate!("mknod-help-minor"))
-                .value_parser(value_parser!(u32)),
+                .value_parser(parse_device_number),
         )
         .arg(
             Arg::new(options::SECURITY_CONTEXT)
@@ -289,6 +290,18 @@ pub fn uu_app() -> Command {
                 .require_equals(true)
                 .help(translate!("mknod-help-context")),
         )
+}
+
+/// Parse a MAJOR or MINOR device number.
+///
+/// GNU reads these with `strtoumax` in base 0, so a `0x`/`0X` prefix means
+/// hexadecimal and a leading `0` means octal, as the help text already
+/// documents.
+fn parse_device_number(value: &str) -> Result<u32, String> {
+    u64::extended_parse(value)
+        .ok()
+        .and_then(|number| u32::try_from(number).ok())
+        .ok_or_else(|| translate!("mknod-error-invalid-device-number"))
 }
 
 fn parse_type(tpe: &str) -> Result<FileType, String> {

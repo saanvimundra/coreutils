@@ -32,6 +32,7 @@ mknod-error-invalid-mode = invalid mode ({ $error })
 mknod-error-mode-permission-bits-only = mode must specify only file permission bits
 mknod-error-missing-device-type = missing device type
 mknod-error-invalid-device-type = invalid device type { $type }
+mknod-error-invalid-device-number = invalid device number
 
 # Warning messages
 mknod-warning-context-ignored = ignoring --context; it requires an SELinux/SMACK-enabled kernel
